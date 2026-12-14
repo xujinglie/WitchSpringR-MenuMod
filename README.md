@@ -20,7 +20,8 @@
 ### 敌人属性
 
 - 改的是 `EnemyListData` 数据表，对**同一种敌人**全部生效；
-- 已经在场上的实例会在约 1 秒内自动套用新数值，残血按比例换算；
+- 生命上限是战斗中使用的最终值。修改场上敌人的生命上限时，按比例换算当前生命；
+- 「保存配置 / 载入配置」可在进游戏后使用。配置写入 `BepInEx/config/WSMenuMod.enemy-stats.json`，载入会替换当前的敌人改动；
 - 顶部「全局倍率」对全部敌人生效（只缩放生命 / 力量 / 魔力 / 防御 / 敏捷）；
 - 「恢复该敌人 / 恢复全部敌人」还原为进入游戏时的原始值；
 - 物理抗性 / 魔法抗性是 **0~1 的小数**（`0.5` = 50%）；
@@ -48,7 +49,7 @@ BepInEx 6 的 be 构建之间 API 有变动，请保持 `be.791`，否则插件�
 
 ### 安装本插件
 
-把 [最新 Release](https://github.com/xujinglie/WitchSpringR-MenuMod/releases/latest) 里的 `WSMenuMod-v1.2.1-plugin.zip` 解压到游戏根目录，或手动放这两个文件：
+把 [最新 Release](https://github.com/xujinglie/WitchSpringR-MenuMod/releases/latest) 里的 `WSMenuMod-v1.2.2-plugin.zip` 解压到游戏根目录，或手动放这两个文件：
 
 ```
 <游戏根目录>\BepInEx\plugins\WSMenuMod\WSMenuMod.dll
@@ -95,7 +96,7 @@ build.ps1           一键构建脚本
 ## 已知限制
 
 - 只支持 Windows x64；安卓 / Switch 版不适用。
-- 数值改动只在内存里，不写存档，重开游戏恢复。
+- 游戏存档照常使用。重启后可以用「载入配置」恢复已保存的敌人数值。
 - 与游戏版本强相关：版本不同时 BepInEx 会重建 interop，类或字段若有变动，对应功能可能失效
   （代码里所有调用都有异常保护，不会把游戏搞崩，只是按钮没反应）。
 - 敌人属性依赖 `EnemyBasic.enemyID` 与数据表 id 一致；若某天对不上，

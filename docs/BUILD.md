@@ -55,7 +55,7 @@ dotnet build src\MenuMod.csproj -c Release -p:GameDir="D:\steam\steamapps\common
 1. 启动游戏，看 `<游戏根目录>\BepInEx\LogOutput.log` 里有没有：
 
    ```
-   [Info   :WitchSpring R Menu Mod] WitchSpring R Menu Mod v1.2.1 正在加载...
+   [Info   :WitchSpring R Menu Mod] WitchSpring R Menu Mod v1.2.2 正在加载...
    [Info   :WitchSpring R Menu Mod] 菜单已注册，按 F8 打开/关闭。
    ```
 
@@ -90,8 +90,13 @@ dotnet build src\MenuMod.csproj -c Release -p:GameDir="D:\steam\steamapps\common
 ## 5. 发布打包
 
 ```powershell
-# 插件本体（给已装 BepInEx 的人）
-Compress-Archive -Path BepInEx\plugins\WSMenuMod\* -DestinationPath WSMenuMod-plugin.zip
+# 在游戏根目录运行。发布包中的插件文件保留 BepInEx/plugins/WSMenuMod 路径。
+$stage = 'WitchSpringR-MenuMod\src\bin\release-stage'
+$plugins = Join-Path $stage 'BepInEx\plugins\WSMenuMod'
+New-Item -ItemType Directory -Force $plugins | Out-Null
+Copy-Item BepInEx\plugins\WSMenuMod\WSMenuMod.dll,BepInEx\plugins\WSMenuMod\WSMenuMod.deps.json $plugins
+Copy-Item WitchSpringR-MenuMod\README.md $stage
+Compress-Archive -LiteralPath (Join-Path $stage 'BepInEx'),(Join-Path $stage 'README.md') -DestinationPath WSMenuMod-plugin.zip
 
 # 完整包（含加载器）：BepInEx\（不含 cache/log）、dotnet\、winhttp.dll、
 # doorstop_config.ini、.doorstop_version 一起压缩

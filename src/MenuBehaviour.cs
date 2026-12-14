@@ -852,8 +852,12 @@ namespace WSMenuMod
             GUI.Label(new Rect(x, y2, 360f, 22f),
                 T("已改动 ", "Edited ") + Game.EnemyEditedCount + T(" 种   /   覆盖 ", " / overrides ") + Game.EnemyOverrideCount + T(" 种", ""),
                 _labelDim);
+            if (GUI.Button(new Rect(x + 375f, y2 - 5f, 140f, 28f), T("保存配置", "Save profile"), _buttonSmall))
+                SaveOrLoadEnemyProfile(false);
+            if (GUI.Button(new Rect(x + 523f, y2 - 5f, 140f, 28f), T("载入配置", "Load profile"), _buttonSmall))
+                SaveOrLoadEnemyProfile(true);
             if (!string.IsNullOrEmpty(_esInfo))
-                GUI.Label(new Rect(x, y2 + 21f, 700f, 22f), _esInfo, _labelDim);
+                GUI.Label(new Rect(x, y2 + 23f, area.width - 40f, 22f), _esInfo, _labelDim);
 
             float listTop = area.y + 92f;
             float listH = area.height - 110f;
@@ -943,11 +947,38 @@ namespace WSMenuMod
             DrawEnemyTips(rx, by + 40f);
         }
 
+        private void SaveOrLoadEnemyProfile(bool load)
+        {
+            try
+            {
+                if (!load)
+                {
+                    int saved = EnemyProfiles.Save();
+                    _esInfo = T("已保存 " + saved + " 种敌人的改动。", "Saved " + saved + " enemy overrides.");
+                    return;
+                }
+
+                int loaded = EnemyProfiles.Load();
+                _esInfo = T("已载入 " + loaded + " 种敌人的改动。", "Loaded " + loaded + " enemy overrides.");
+                RefreshSnapshots(true);
+                if (!string.IsNullOrEmpty(_esSel)) SelectEnemy(_esSel);
+            }
+            catch (System.IO.FileNotFoundException)
+            {
+                _esInfo = T("没有已保存的敌人配置。", "No saved enemy profile.");
+            }
+            catch (Exception e)
+            {
+                _esInfo = T("配置操作失败。详情见日志。", "Profile operation failed. See the log.");
+                Plugin.LogSource?.LogWarning("[敌人] 配置操作失败: " + e.Message);
+            }
+        }
+
         private void DrawEnemyTips(float x, float y)
         {
             GUI.Label(new Rect(x, y, 520f, 150f),
-                T("说明：\n· 改的是敌人数据表，对所有同类敌人生效；已在场的敌人 1 秒内自动套用（残血按比例）。\n· 防御属性可选 NONE / TREE / STONE / STRONGATPHYSICAL / STRONGATMAGIC / FIRE /\n  THUNDER / ICE / IRON / WATER；技能属性与游戏枚举一致。\n· 物理抗性 / 魔法抗性是小数（例如 0.5 = 50%）。\n· 改动只在本次运行的内存中，重开游戏即恢复。",
-                  "Notes:\n- Edits the enemy data table for that enemy type; live instances follow within 1s (HP ratio kept).\n- Body type: NONE/TREE/STONE/STRONGATPHYSICAL/STRONGATMAGIC/FIRE/THUNDER/ICE/IRON/WATER.\n- Physical / magic resistance are floats (0.5 = 50%).\n- Changes last until you restart the game."), _labelDim);
+                T("说明：\n· 生命上限使用设置的最终值，已在场的敌人保留当前生命比例。\n· 防御属性可选 NONE / TREE / STONE / STRONGATPHYSICAL / STRONGATMAGIC / FIRE /\n  THUNDER / ICE / IRON / WATER；技能属性与游戏枚举一致。\n· 物理抗性 / 魔法抗性是小数（例如 0.5 = 50%）。\n· 保存配置后可在下次进游戏时载入，载入会替换当前的敌人改动。",
+                  "Notes:\n- Max HP is the final value. Live enemies keep their current HP ratio.\n- Body type: NONE/TREE/STONE/STRONGATPHYSICAL/STRONGATMAGIC/FIRE/THUNDER/ICE/IRON/WATER.\n- Physical / magic resistance are floats (0.5 = 50%).\n- Save a profile and load it after entering the game. Loading replaces current edits."), _labelDim);
         }
 
         private float DrawEnemyField(float x, float y, string label, ref string buf)

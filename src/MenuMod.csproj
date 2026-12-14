@@ -16,7 +16,7 @@
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>WSMenuMod</AssemblyName>
     <RootNamespace>WSMenuMod</RootNamespace>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>disable</Nullable>
@@ -30,6 +30,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameRoot)BepInEx\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="BepInEx.Core">
       <HintPath>$(GameRoot)BepInEx\core\BepInEx.Core.dll</HintPath>
       <Private>false</Private>

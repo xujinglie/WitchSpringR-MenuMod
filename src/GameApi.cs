@@ -827,8 +827,10 @@ namespace WSMenuMod
 
         internal sealed class EnemyStatRow
         {
+            public EnemyStatRow() { }
+
             public string Id;
-            public string Name;
+            [System.Text.Json.Serialization.JsonIgnore] public string Name;
             public int MaxHp;
             public int Str;
             public int Sp;
@@ -839,7 +841,7 @@ namespace WSMenuMod
             public float DefRateMagic;
             public int BodyType;
             public int SkillType;
-            public bool Edited;
+            [System.Text.Json.Serialization.JsonIgnore] public bool Edited;
 
             public EnemyStatRow Clone() => (EnemyStatRow)MemberwiseClone();
         }
@@ -987,7 +989,7 @@ namespace WSMenuMod
             }
 
             _enemyOverride[v.Id] = v.Clone();
-            int live = ApplyEnemyOverridesToBattle();
+            int live = ApplyEnemyRowToBattle(v);
             Plugin.LogSource?.LogInfo("[敌人] " + v.Id + " 生命=" + v.MaxHp + " 力量=" + v.Str + " 魔力=" + v.Sp
                 + " 防御=" + v.Def + " 防御属性=" + BodyTypeName(v.BodyType) + " 物抗=" + v.DefRatePhysical
                 + " 魔抗=" + v.DefRateMagic + " 敏捷=" + v.Agt + " 技能属性=" + SkillTypeName(v.SkillType)
@@ -1043,7 +1045,7 @@ namespace WSMenuMod
             catch { return false; }
             _enemyOrigStat.Remove(id);
             _enemyOverride.Remove(id);
-            ApplyEnemyOverridesToBattle();
+            ApplyEnemyRowToBattle(origin);
             Plugin.LogSource?.LogInfo("[敌人] " + id + " 已恢复原始数值");
             return true;
         }
@@ -1066,15 +1068,74 @@ namespace WSMenuMod
                     if (IsNull(ed) || string.IsNullOrEmpty(ed.id)) continue;
                     if (!_enemyOrigStat.TryGetValue(ed.id, out EnemyStatRow origin)) continue;
                     WriteRow(ed, origin);
+                    _enemyOrigStat.Remove(ed.id);
+                    _enemyOverride.Remove(ed.id);
+                    ApplyEnemyRowToBattle(origin);
                     changed++;
                 }
-                _enemyOrigStat.Clear();
-                _enemyOverride.Clear();
             }
             catch { }
             Plugin.LogSource?.LogInfo("[敌人] 全部恢复，共 " + changed + " 种");
-            if (changed > 0) ApplyEnemyOverridesToBattle();
             return changed;
+        }
+
+        internal static List<EnemyStatRow> SnapshotEnemyOverrides()
+        {
+            var rows = new List<EnemyStatRow>(_enemyOverride.Values);
+            rows.Sort((left, right) => StringComparer.Ordinal.Compare(left.Id, right.Id));
+            return rows;
+        }
+
+        internal static int ReplaceEnemyOverrides(List<EnemyStatRow> rows)
+        {
+            if (!InGame) throw new InvalidOperationException("Enter a game scene before loading enemy overrides.");
+
+            var pending = new Dictionary<string, EnemyStatRow>(StringComparer.Ordinal);
+            foreach (var row in rows) pending.Add(row.Id, row);
+
+            var updates = new List<(EnemyListData Data, EnemyStatRow Before, EnemyStatRow After, EnemyStatRow Original)>();
+            foreach (var row in rows)
+            {
+                var data = FindEnemyData(row.Id);
+                if (data == null) throw new InvalidOperationException("Unknown enemy ID: " + row.Id);
+                var before = ReadRow(data);
+                updates.Add((data, before, row, _enemyOrigStat.TryGetValue(row.Id, out var original) ? original : before));
+            }
+            foreach (var pair in _enemyOrigStat)
+            {
+                if (pending.ContainsKey(pair.Key)) continue;
+                var data = FindEnemyData(pair.Key);
+                if (data == null) throw new InvalidOperationException("Unknown enemy ID: " + pair.Key);
+                updates.Add((data, ReadRow(data), pair.Value, pair.Value));
+            }
+
+            int index = 0;
+            try
+            {
+                for (; index < updates.Count; index++) WriteRow(updates[index].Data, updates[index].After);
+            }
+            catch
+            {
+                for (int rollback = index; rollback >= 0; rollback--)
+                {
+                    try { WriteRow(updates[rollback].Data, updates[rollback].Before); }
+                    catch (Exception e) { Plugin.LogSource?.LogWarning("[敌人] 回退失败: " + e.Message); }
+                }
+                throw;
+            }
+
+            _enemyOrigStat.Clear();
+            _enemyOverride.Clear();
+            var targets = new Dictionary<string, EnemyStatRow>(StringComparer.Ordinal);
+            foreach (var change in updates)
+            {
+                targets.Add(change.After.Id, change.After);
+                if (!pending.ContainsKey(change.After.Id)) continue;
+                _enemyOrigStat.Add(change.After.Id, change.Original);
+                _enemyOverride.Add(change.After.Id, change.After);
+            }
+            ApplyEnemyRowsToBattle(targets);
+            return rows.Count;
         }
 
         // ---- 场上实例（EnemyBasic.status = EnemyBasic.BaseStat） ----
@@ -1144,29 +1205,67 @@ namespace WSMenuMod
                 st.bodyType = (BodyType)t.BodyType;
                 st.skillType = (SkillType)t.SkillType;
 
-                int newHp;
-                if (oldHp <= 0) newHp = 0;
-                else if (oldHp >= oldMax) newHp = t.MaxHp;
-                else newHp = (int)Math.Round((double)oldHp * t.MaxHp / oldMax);
-                if (oldHp > 0 && newHp < 1) newHp = 1;
-                if (newHp > t.MaxHp) newHp = t.MaxHp;
-                st.hp = newHp;
+                st.hp = EnemyCombatMath.ResizeHealth(oldHp, oldMax, t.MaxHp);
+                RefreshEnemyHealthBar(eb, st, oldHp != st.hp);
             }
             catch { return false; }
             return true;
         }
 
-        /// <summary>把所有覆盖值无条件套用到场上实例（用户点按钮 / 刚改完时调用）。</summary>
-        public static int ApplyEnemyOverridesToBattle()
+        private static void RefreshEnemyHealthBar(EnemyBasic eb, EnemyBasic.BaseStat st, bool hpChanged)
         {
-            if (_enemyOverride.Count == 0) return 0;
+            var bar = eb.bar;
+            if (bar == null || (bar.maxValue == st.maxHP && !hpChanged)) return;
+            bar.maxValue = st.maxHP;
+            eb.SetBar();
+        }
+
+        private static int ApplyEnemyRowToBattle(EnemyStatRow row)
+        {
+            int changed = 0;
+            foreach (var enemy in AllLiveEnemies())
+            {
+                try { if (enemy.enemyID == row.Id && ApplyToInstance(enemy, row)) changed++; }
+                catch (Exception e) { Plugin.LogSource?.LogWarning("[敌人] " + row.Id + ": " + e.Message); }
+            }
+            return changed;
+        }
+
+        internal static bool SyncEnemyHealth(EnemyBasic enemy, bool refreshBar)
+        {
+            if (_enemyOverride.Count == 0 || enemy == null || string.IsNullOrEmpty(enemy.enemyID)
+                || !_enemyOverride.TryGetValue(enemy.enemyID, out var row)) return false;
+            var stat = enemy.status;
+            if (IsNull(stat) || stat.maxHP <= 0) return false;
+            int previousHp = stat.hp;
+            int hp = EnemyCombatMath.ResizeHealth(previousHp, stat.maxHP, row.MaxHp);
+            if (stat.maxHP != row.MaxHp) stat.maxHP = row.MaxHp;
+            if (previousHp != hp) stat.hp = hp;
+            if (refreshBar) RefreshEnemyHealthBar(enemy, stat, previousHp != hp);
+            return true;
+        }
+
+        internal static void SyncFrogSkillStrength(FrogBoss frog)
+        {
+            if (_enemyOverride.Count == 0 || frog == null || string.IsNullOrEmpty(frog.enemyID)
+                || !_enemyOverride.TryGetValue(frog.enemyID, out var row)) return;
+            var stat = frog.status;
+            if (!IsNull(stat) && stat.power != row.Str) stat.power = row.Str;
+        }
+
+        /// <summary>把所有覆盖值套用到场上实例。</summary>
+        public static int ApplyEnemyOverridesToBattle() => ApplyEnemyRowsToBattle(_enemyOverride);
+
+        private static int ApplyEnemyRowsToBattle(Dictionary<string, EnemyStatRow> rows)
+        {
+            if (rows.Count == 0) return 0;
             int n = 0;
             foreach (var eb in AllLiveEnemies())
             {
                 try
                 {
                     if (string.IsNullOrEmpty(eb.enemyID)) continue;
-                    if (!_enemyOverride.TryGetValue(eb.enemyID, out EnemyStatRow t)) continue;
+                    if (!rows.TryGetValue(eb.enemyID, out EnemyStatRow t)) continue;
                     if (ApplyToInstance(eb, t)) n++;
                 }
                 catch { }
@@ -1190,7 +1289,8 @@ namespace WSMenuMod
                     if (!_enemyOverride.TryGetValue(eb.enemyID, out EnemyStatRow t)) continue;
                     var st = eb.status;
                     if (st == null || st.Pointer == IntPtr.Zero) continue;
-                    if (st.maxHP == t.MaxHp && st.power == t.Str && st.sp == t.Sp && st.def == t.Def
+                    SyncEnemyHealth(eb, true);
+                    if (st.power == t.Str && st.sp == t.Sp && st.def == t.Def
                         && st.agt == t.Agt && st.bodySize == t.BodySize
                         && Math.Abs(st.defRate_physical - ResistanceToDamageMultiplier(t.DefRatePhysical)) < 0.0001f
                         && Math.Abs(st.defRate_magic - ResistanceToDamageMultiplier(t.DefRateMagic)) < 0.0001f
